@@ -1,0 +1,48 @@
+name: ci
+
+on:
+  push:
+    branches: [main, feature/ai-trade-desk]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: pytest (py3.10)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.10"
+          enable-cache: true
+
+      # vnpy pulls PySide6, pyqtgraph and qdarkstyle: a GUI stack the tests never touch,
+      # but one that costs ~400 MB and is the usual reason a headless CI job dies. The
+      # install below keeps the pure-Python dependencies and skips the GUI ones.
+      - name: Install dependencies
+        run: |
+          uv venv --python 3.10
+          uv pip install \
+            pandas numpy ccxt ta-lib pytz tzlocal python-dotenv \
+            vnpy_evo vnpy_rest vnpy_websocket vnpy_okx \
+            pytest pytest-asyncio
+          # vnpy_evo declares vnpy + PySide6-Fluent-Widgets; install vnpy itself without
+          # its GUI extras so `from vnpy.trader.engine import MainEngine` still resolves.
+          uv pip install --no-deps vnpy
+          uv pip install --no-deps -e .
+
+      - name: Show environment
+        run: |
+          .venv/bin/python -V
+          .venv/bin/python -c "import vnpy, vnpy_evo, ccxt, talib; print('vnpy', vnpy.__version__)"
+
+      - name: Run tests
+        run: .venv/bin/python -m pytest tests/ -q

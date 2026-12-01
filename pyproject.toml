@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vn-qtrade"
+version = "2025.3.2"
+description = "vnpy+ccxt - Server-side crypto trading engine"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [
+    {name = "djoffrey", email = "origingod.oh@gmail.com"},
+]
+keywords = ["quant", "trading", "crypto", "okx", "algorithmic-trading"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business :: Financial :: Investment",
+]
+requires-python = ">=3.10"
+dependencies = [
+    "vnpy_evo",
+    "vnpy_rest",
+    "vnpy_websocket",
+    "vnpy_okx",
+    "ccxt>=4",
+    "pandas",
+    "nest_asyncio",
+    "ipython",
+    "tzlocal",
+    "python-dotenv",
+    "openai",
+    "pytz",
+]
+
+[project.optional-dependencies]
+tui = ["textual>=1.0"]
+test = [
+    "pytest>=8",
+    "pytest-asyncio",
+]
+dev = [
+    "vn-qtrade[test]",
+    "vn-qtrade[tui]",
+]
+
+[tool.setuptools.packages.find]
+include = ["vn_qtrade*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = "test_*.py"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "connectivity: tests that connect to real exchange (requires credentials)",
+    "slow: tests that are slow to run",
+]

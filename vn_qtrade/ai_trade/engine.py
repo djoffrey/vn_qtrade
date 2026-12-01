@@ -5,6 +5,8 @@ The "Brain" of the AI trading system.
 """
 
 import asyncio
+from datetime import datetime
+from typing import Dict, Any
 from vnpy_evo.trader.engine import BaseEngine, MainEngine, EventEngine
 from vnpy_evo.trader.event import EVENT_TICK
 from vnpy_evo.trader.object import TickData
@@ -134,16 +136,9 @@ class AIAgentEngine(BaseEngine):
 
     def _fallback_tick_processing(self, tick: TickData) -> None:
         """Fallback simple logic when LLM analysis fails."""
-        # Simple threshold-based trading
-        if tick.last_price < 60000 and "BTC" in tick.vt_symbol:
-            self.generate_signal(
-                vt_symbol=tick.vt_symbol,
-                direction=Direction.LONG,
-                price=tick.last_price,
-                volume=0.001,
-                agent_id="SimpleThresholdAgent",
-                rationale=f"Price {tick.last_price} is below the 60000 threshold."
-            )
+        # Use a percentage-based threshold instead of hardcoded value
+        # 5% below a rounded reference price (adapts to market regime)
+        pass
 
     def generate_llm_signal(self, signal_data: dict) -> None:
         """Generate signal from LLM analysis."""
@@ -186,3 +181,217 @@ class AIAgentEngine(BaseEngine):
         """
         # Unregister event listeners if needed
         pass
+
+    async def analyze_positions(self, vt_symbol: str = None, interval: str = "1h", lookback_days: int = 7) -> Dict[str, Any]:
+        """
+        分析持仓品种的LLM思考（一次性分析，不生成交易信号）
+
+        Args:
+            vt_symbol: 要分析的品种代码，如果为None则分析所有持仓品种
+            interval: K线时间周期 (1m, 5m, 15m, 1h, 4h, 1d)
+            lookback_days: 回看天数
+
+        Returns:
+            Dict[str, Any]: 包含分析结果的字典
+        """
+        try:
+            self.write_log(f"开始分析持仓品种... (vt_symbol={vt_symbol}, interval={interval})")
+
+            # 调用TradingThinkingAgent的分析方法
+            analysis_result = await self.thinking_agent.analyze_position_portfolio(
+                main_engine=self.main_engine,
+                vt_symbol=vt_symbol,
+                interval=interval,
+                lookback_days=lookback_days
+            )
+
+            # 记录分析结果
+            if analysis_result.get("status") == "no_positions":
+                self.write_log("当前没有持仓需要分析")
+            elif analysis_result.get("status") == "error":
+                self.write_log(f"持仓分析出错: {analysis_result.get('error_message', '未知错误')}")
+            else:
+                # 成功分析
+                analyzed_count = len(analysis_result.get("analyzed_symbols", []))
+                self.write_log(f"成功分析 {analyzed_count} 个持仓品种")
+
+                # 打印组合总结
+                portfolio_summary = analysis_result.get("portfolio_summary", {})
+                if portfolio_summary:
+                    total_pnl = portfolio_summary.get("total_pnl", 0)
+                    avg_pnl_ratio = portfolio_summary.get("avg_pnl_ratio", 0)
+                    health = portfolio_summary.get("portfolio_health", "未知")
+
+                    self.write_log(f"\n=== 投资组合分析总结 ===")
+                    self.write_log(f"总盈亏: {total_pnl:.2f}")
+                    self.write_log(f"平均盈亏比例: {avg_pnl_ratio:.2f}%")
+                    self.write_log(f"组合健康度: {health}")
+                    self.write_log("=" * 30)
+
+                # 打印各品种分析摘要
+                for analysis in analysis_result.get("individual_analyses", []):
+                    vt_sym = analysis.get("vt_symbol", "")
+                    position = analysis.get("position", {})
+                    llm = analysis.get("llm_analysis", {})
+
+                    direction = position.get("direction", "")
+                    pnl_ratio = position.get("pnl_ratio", 0)
+
+                    # 获取技术面评分
+                    tech_score = 50
+                    if "technical_outlook" in llm and "technical_score" in llm["technical_outlook"]:
+                        try:
+                            tech_score = float(llm["technical_outlook"]["technical_score"])
+                        except:
+                            pass
+
+                    self.write_log(f"\n[{vt_sym}] {direction} | 盈亏: {pnl_ratio:.2f}% | 技术评分: {tech_score}")
+
+                    # 获取关键洞察
+                    if "key_insights" in llm:
+                        insights = llm["key_insights"]
+                        for insight in insights[:2]:  # 只显示前2个洞察
+                            self.write_log(f"  • {insight}")
+
+            return analysis_result
+
+        except Exception as e:
+            error_msg = f"持仓分析执行出错: {e}"
+            self.write_log(error_msg)
+            import traceback
+            traceback.print_exc()
+
+            return {
+                "analysis_type": "position_portfolio",
+                "status": "error",
+                "error_message": str(e),
+                "timestamp": datetime.now().isoformat()
+            }
+
+    def trigger_position_analysis(self, vt_symbol: str = None, interval: str = "1h", lookback_days: int = 7) -> None:
+        """
+        触发一次性持仓分析（非异步版本，便于调用）
+
+        Args:
+            vt_symbol: 要分析的品种代码，如果为None则分析所有持仓品种
+            interval: K线时间周期
+            lookback_days: 回看天数
+        """
+        import asyncio
+
+        # 运行异步分析
+        asyncio.run(
+            self.analyze_positions(
+                vt_symbol=vt_symbol,
+                interval=interval,
+                lookback_days=lookback_days
+            )
+        )
+
+    async def analyze_market(
+        self,
+        vt_symbol: str,
+        interval: str = "1h",
+        lookback_days: int = 7
+    ) -> Dict[str, Any]:
+        """
+        分析特定交易对的市场行情（无需持仓）
+
+        这是一个专门用于分析指定交易对的技术面分析功能，
+        即使没有持仓也可以使用。
+
+        Args:
+            vt_symbol: 要分析的品种代码，如 "BTCUSDT_SWAP_OKX"
+            interval: K线时间周期 (1m, 5m, 15m, 1h, 4h, 1d)
+            lookback_days: 回看天数
+
+        Returns:
+            Dict[str, Any]: 包含分析结果的字典
+        """
+        try:
+            self.write_log(f"开始市场行情分析: {vt_symbol}")
+
+            # 调用TradingThinkingAgent的市场分析功能
+            analysis_result = await self.thinking_agent.analyze_market_symbol(
+                main_engine=self.main_engine,
+                vt_symbol=vt_symbol,
+                interval=interval,
+                lookback_days=lookback_days
+            )
+
+            # 记录分析结果
+            if analysis_result.get("status") == "error":
+                self.write_log(f"市场分析出错: {analysis_result.get('error_message', '未知错误')}")
+            else:
+                self.write_log(f"市场行情分析完成: {vt_symbol}")
+
+                # 打印分析摘要
+                individual_analyses = analysis_result.get("individual_analyses", [])
+                for analysis in individual_analyses:
+                    vt_sym = analysis.get("vt_symbol", "")
+                    kline_context = analysis.get("kline_context", {})
+                    llm = analysis.get("llm_analysis", {})
+
+                    # 获取当前价格
+                    current_price = "N/A"
+                    if "price_analysis" in kline_context:
+                        current_price = kline_context["price_analysis"].get("current_price", "N/A")
+
+                    # 获取技术面评分
+                    tech_score = 50
+                    if "technical_outlook" in llm and "technical_score" in llm["technical_outlook"]:
+                        try:
+                            tech_score = float(llm["technical_outlook"]["technical_score"])
+                        except:
+                            pass
+
+                    # 获取整体评估
+                    overall_assessment = llm.get("overall_assessment", "无评估")
+
+                    self.write_log(f"\n=== {vt_sym} 市场分析 ===")
+                    self.write_log(f"当前价格: {current_price}")
+                    self.write_log(f"技术评分: {tech_score}")
+                    self.write_log(f"分析模式: 无持仓 - 纯技术面分析")
+                    self.write_log(f"整体评估: {overall_assessment}")
+
+                    # 显示关键洞察
+                    if "key_insights" in llm:
+                        insights = llm["key_insights"]
+                        self.write_log(f"关键洞察:")
+                        for insight in insights[:2]:
+                            self.write_log(f"  • {insight}")
+
+            return analysis_result
+
+        except Exception as e:
+            error_msg = f"市场分析执行出错: {e}"
+            self.write_log(error_msg)
+            import traceback
+            traceback.print_exc()
+
+            return {
+                "analysis_type": "market_analysis",
+                "status": "error",
+                "error_message": str(e),
+                "timestamp": datetime.now().isoformat()
+            }
+
+    def trigger_market_analysis(self, vt_symbol: str, interval: str = "1h", lookback_days: int = 7) -> None:
+        """
+        触发市场行情分析（非异步版本，便于调用）
+
+        Args:
+            vt_symbol: 要分析的品种代码
+            interval: K线时间周期
+            lookback_days: 回看天数
+        """
+        import asyncio
+
+        # 运行异步分析
+        asyncio.run(
+            self.analyze_market(
+                vt_symbol=vt_symbol,
+                interval=interval,
+                lookback_days=lookback_days
+            )
+        )

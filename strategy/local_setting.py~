@@ -1,0 +1,31 @@
+
+default_setting: dict = {
+    "API Key": "",
+    "Secret Key": "",
+    "Passphrase": "",
+    "Server": ["REAL", "AWS", "DEMO"],
+    "Proxy Host": "",
+    "Proxy Port": "",
+}
+
+okx_setting = {
+    "API Key": "b43ade88-cfdc-4a25-831d-c75b36e20106",
+    "Secret Key": "5F15A74BA935E3D90B1E177CF18C4E91",
+    "Passphrase": "123!@#Qwe",
+    #    "会话数": 3,
+    #"Proxy Host": "127.0.0.1",
+    #"Proxy Port": "1087",
+    "Proxy Host": "",
+    "Proxy Port": "",
+    "Server": "REAL"
+}
+
+strategy_settings = {
+    "default_sl": -0.25,
+    "default_tp": 0.55,
+    "tp_with_triggers": True,
+    "max_tp": 0.8,
+    "offset": 0.04
+}
+
+

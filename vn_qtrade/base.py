@@ -17,7 +17,8 @@ import pandas as pd
 from pandas import DataFrame
 
 from vnpy_evo.event import Event, EventEngine
-from vnpy_evo.trader.engine import BaseEngine, MainEngine
+from vnpy_evo.trader.engine import BaseEngine
+from vnpy.trader.engine import MainEngine
 from vnpy_evo.trader.constant import Direction, Offset, OrderType, Interval
 from vnpy_evo.trader.object import (
     OrderRequest,

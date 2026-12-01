@@ -21,7 +21,7 @@ from vnpy_evo.trader.constant import (
 
 
 from vnpy_evo.event import EventEngine
-from vnpy_evo.trader.engine import MainEngine
+from vnpy.trader.engine import MainEngine
 from vnpy_evo.trader.event import EVENT_LOG, EVENT_ACCOUNT
 from vnpy_evo.trader.setting import SETTINGS
 
@@ -30,6 +30,7 @@ from vnpy_okx import OkxGateway
 
 # Import AI Agent Engine
 from vn_qtrade.ai_trade.engine import AIAgentEngine
+from vn_qtrade.ai_trade.gi_llm_integration import TradingThinkingAgent
 
 try:
     from local_setting import (okx_setting)
@@ -57,19 +58,27 @@ def init_engine():
     # Initialize AI Agent Engine with LLM capabilities
     ai_engine = AIAgentEngine(main_engine, event_engine)
 
+    # Initialize TradingThinkingAgent for direct access
+    thinking_agent = TradingThinkingAgent()
+
     engine.connect_gateway(okx_setting, "OKX")
     engine.init_ccxt()
+
+    # Store references for easy access in REPL and strategies
+    engine.ai_agent_engine = ai_engine
+    engine.thinking_agent = thinking_agent
 
     # Log initialization
     engine.write_log("=== Trading System Initialized ===")
     engine.write_log("OKX Trading Engine: Ready")
     engine.write_log("AI Agent Engine: LLM thinking enabled")
+    engine.write_log("TradingThinkingAgent: Direct LLM access ready")
 
-    return engine, ai_engine
+    return engine, ai_engine, thinking_agent
 
 def main():
 
-    engine, ai_engine = init_engine()
+    engine, ai_engine, thinking_agent = init_engine()
 
     time.sleep(1)
     engine.start_strategy('demo.py')
@@ -77,6 +86,18 @@ def main():
     engine.write_log("=== System Running ===")
     engine.write_log("Press Ctrl+C once to enter REPL")
     engine.write_log("Press Ctrl+C twice to exit")
+    engine.write_log("")
+    engine.write_log("=== Available AI Analysis Methods ===")
+    engine.write_log("1. Market Analysis (no position needed):")
+    engine.write_log("   ai_engine.trigger_market_analysis('BTCUSDT_SWAP_OKX', '1h', 7)")
+    engine.write_log("")
+    engine.write_log("2. Position Analysis (with position):")
+    engine.write_log("   ai_engine.trigger_position_analysis('BTCUSDT_SWAP_OKX', '1h', 7)")
+    engine.write_log("")
+    engine.write_log("3. Direct LLM Analysis:")
+    engine.write_log("   import asyncio")
+    engine.write_log("   result = asyncio.run(thinking_agent.analyze_market_symbol(main_engine, 'BTCUSDT_SWAP_OKX', '1h', 7))")
+    engine.write_log("")
 
     # Start AI engine monitoring
     while True:

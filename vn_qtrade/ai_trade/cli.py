@@ -15,7 +15,7 @@ import sys
 from datetime import datetime, timezone
 
 from .config import Config
-from .contracts import Bar, Event, MarketSnapshot
+from .contracts import Bar, Event, MarketSnapshot, Position
 from .desk import Desk
 from .llm import Llm
 
@@ -86,6 +86,12 @@ def main(argv=None):
     ap.add_argument("--model", default=None)
     ap.add_argument("--api-key", default=None)
     ap.add_argument("--equity", type=float, default=None)
+    ap.add_argument("--long-size", type=float, default=0.0,
+                    help="units already long on this symbol (hedge mode)")
+    ap.add_argument("--short-size", type=float, default=0.0,
+                    help="units already short on this symbol (hedge mode)")
+    ap.add_argument("--one-way", action="store_true",
+                    help="account is one-way: it cannot hold both legs at once")
     ap.add_argument("--funding", type=float, default=None)
     ap.add_argument("--funding-interval", type=float, default=8.0)
     ap.add_argument("--format", default="text", choices=["text", "json", "md"])
@@ -111,12 +117,20 @@ def main(argv=None):
         llm = Llm(args.llm_base or cfg.llm_base_url, args.model or cfg.llm_model,
                   args.api_key or cfg.llm_api_key, cfg.llm_timeout_s, cfg.llm_temperature)
 
+    # Hedge mode is an ACCOUNT property, so both legs are supplied by the caller.
+    positions = tuple(p for p in (
+        Position("long", args.long_size) if args.long_size else None,
+        Position("short", args.short_size) if args.short_size else None,
+    ) if p is not None)
+
     snap = MarketSnapshot(
         symbol=args.symbol,
         interval_s=INTERVAL_S[args.interval],
         bars=bars,
         events=events,
         equity=cfg.capital,
+        positions=positions,
+        hedge_mode=not args.one_way,
         funding_rate=args.funding,
         funding_interval_h=args.funding_interval,
         now_ms=int(datetime.now(timezone.utc).timestamp() * 1000),

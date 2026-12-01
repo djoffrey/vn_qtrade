@@ -63,6 +63,8 @@ class FakeEngine:
         return self._tick
 
     def get_all_positions(self):
+        if getattr(self, "_positions", None) is not None:
+            return list(self._positions)
         return [self._position] if self._position else []
 
     def get_all_accounts(self):
@@ -134,9 +136,29 @@ def test_snapshot_survives_a_missing_contract():
 def test_snapshot_reads_an_open_position():
     pos = FakePosition("BTCUSDT", "long", 0.3, 59_000.0)
     s = snapshot_from_engine(FakeEngine(frame(300), position=pos), "BTCUSDT")
-    assert s.position_side == "long"
-    assert s.position_size == 0.3
-    assert s.position_entry == 59_000.0
+    assert s.long_size == 0.3 and s.short_size == 0.0
+    assert s.net_size == 0.3 and s.gross_size == 0.3
+    assert s.leg("long").entry == 59_000.0
+
+
+def test_snapshot_reads_both_legs_in_hedge_mode():
+    """Dual-side: the adapter must not collapse the book to the first position it sees."""
+    e = FakeEngine(frame(300), position=FakePosition("BTCUSDT", "long", 1.0, 59_000.0))
+    e._positions = [FakePosition("BTCUSDT", "long", 1.0, 59_000.0),
+                    FakePosition("BTCUSDT", "short", 0.8, 60_000.0)]
+    s = snapshot_from_engine(e, "BTCUSDT", hedge_mode=True)
+    assert s.long_size == 1.0 and s.short_size == 0.8
+    assert s.net_size == pytest.approx(0.2)
+    assert s.gross_size == pytest.approx(1.8)
+
+
+def test_snapshot_ignores_other_symbols_and_flat_legs():
+    e = FakeEngine(frame(300), position=FakePosition("BTCUSDT", "long", 1.0, 59_000.0))
+    e._positions = [FakePosition("BTCUSDT", "long", 1.0, 59_000.0),
+                    FakePosition("ETHUSDT", "short", 5.0, 3_000.0),
+                    FakePosition("BTCUSDT", "short", 0.0, 0.0)]
+    s = snapshot_from_engine(e, "BTCUSDT")
+    assert s.long_size == 1.0 and s.short_size == 0.0
 
 
 def test_snapshot_refuses_an_empty_series():

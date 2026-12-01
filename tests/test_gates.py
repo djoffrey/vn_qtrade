@@ -10,13 +10,14 @@ import time
 import pytest
 
 from vn_qtrade.ai_trade.config import Config
-from vn_qtrade.ai_trade.contracts import Bar, Event, MarketSnapshot, Proposal
+from vn_qtrade.ai_trade.contracts import Bar, Event, MarketSnapshot, Position, Proposal
 from vn_qtrade.ai_trade.gates import evaluate
 from vn_qtrade.ai_trade.indicators import build_facts
 
 
 def cfg(**kw):
     base = dict(capital=10_000.0, max_risk_pct=1.0, max_position_pct=20.0, max_leverage=3.0,
+                max_gross_leverage=4.0, max_net_leverage=3.0, allow_hedge=True,
                 min_reward_risk=1.5, min_stop_atr=0.5, max_entry_gap_pct=3.0,
                 max_data_age_bars=2.5, kill_switch_file="/nonexistent/KILL",
                 model_cutoff="2025-01-01")
@@ -285,3 +286,125 @@ def test_events_reach_the_fact_sheet():
     s = snap(events=(Event(1_700_000_000_000, "funding_spike", "funding hit 0.3%"),))
     f = build_facts(s)
     assert "funding_spike" in f.to_text()
+
+# ---------------- hedge mode ----------------
+
+def book(long=0.0, short=0.0, price=60_000.0):
+    """A book with both legs possible. Size is in units, so notional is size * price."""
+    out = []
+    if long:
+        out.append(Position("long", long, price))
+    if short:
+        out.append(Position("short", short, price))
+    return tuple(out)
+
+
+def test_flat_book_passes_hedge_gates():
+    d, g = run()
+    assert g["hedge_mode"] == "pass"
+    assert g["gross_leverage"] == "pass"
+    assert g["net_leverage"] == "pass"
+
+
+def test_both_legs_open_is_reported_as_hedged():
+    s = snap(positions=book(long=0.02, short=0.01), hedge_mode=True)
+    d, g = run(s=s)
+    assert g["hedge_mode"] == "pass"
+    detail = [x.detail for x in d.gates if x.gate == "hedge_mode"][0]
+    assert "net +0.010000" in detail and "gross 0.030000" in detail
+
+
+def test_one_way_account_refuses_the_opposite_leg():
+    """A one-way account cannot hold long and short at once.
+
+    A 'long' proposal against an open short would net the short out on a one-way venue,
+    not hedge it, so the order means something different from what the proposal claims.
+    """
+    s = snap(positions=book(short=0.05), hedge_mode=False)
+    d, g = run(s=s)
+    assert d.verdict == "NO-GO"
+    assert g["hedge_mode"] == "fail"
+
+
+def test_one_way_account_allows_adding_to_the_same_leg():
+    s = snap(positions=book(long=0.01), hedge_mode=False)
+    d, g = run(s=s)
+    assert g["hedge_mode"] == "pass"
+
+
+def test_hedging_disabled_blocks_the_opposite_leg():
+    s = snap(positions=book(short=0.05), hedge_mode=True)
+    d, g = run(s=s, c=cfg(allow_hedge=False))
+    assert d.verdict == "NO-GO"
+    assert g["hedge_mode"] == "fail"
+
+
+def test_gross_leverage_cuts_when_the_book_is_already_large():
+    """The new order alone fits; the book does not. That is the whole point of the gate.
+
+    Equity 10k, cap 4x gross = 40k. A 0.5 long + 0.5 short book is 60k already, so there
+    is no room left and a 'long' proposal must be blocked, not sized as if the book were
+    empty. The legacy per-order leverage_cap cannot see this: the order itself is small.
+    """
+    roomy = cfg(max_position_pct=10_000.0, max_leverage=1_000.0, max_gross_leverage=4.0)
+    s = snap(positions=book(long=0.5, short=0.5), hedge_mode=True)
+    d, g = run(s=s, c=roomy)
+    assert d.verdict == "NO-GO"
+    assert g["gross_leverage"] == "fail"
+
+
+def test_gross_leverage_cuts_a_partial_overage():
+    """Some room left: the gate shrinks the order to the remaining budget, not to zero."""
+    roomy = cfg(max_position_pct=10_000.0, max_leverage=1_000.0, max_gross_leverage=4.0,
+                max_net_leverage=100.0)
+    s = snap(positions=book(long=0.30, short=0.20), hedge_mode=True)
+    d, g = run(s=s, c=roomy)
+    assert g["gross_leverage"] == "cut"
+    assert 0 < d.size_factor < 1.0
+
+
+def test_net_leverage_cuts_a_one_sided_book():
+    """Gross can be fine while net is not: a big long against a small short."""
+    roomy = cfg(max_position_pct=10_000.0, max_leverage=1_000.0, max_gross_leverage=100.0,
+                max_net_leverage=1.0)
+    s = snap(positions=book(long=0.15, short=0.01), hedge_mode=True)
+    d, g = run(s=s, c=roomy)
+    assert g["net_leverage"] in ("cut", "fail")
+    assert d.size_factor < 1.0
+
+
+def test_net_leverage_fails_when_the_book_cannot_take_the_side():
+    roomy = cfg(max_position_pct=10_000.0, max_leverage=1_000.0, max_gross_leverage=100.0,
+                max_net_leverage=0.5)
+    s = snap(positions=book(long=0.2), hedge_mode=True)
+    d, g = run(s=s, c=roomy)
+    assert d.verdict == "NO-GO"
+    assert g["net_leverage"] == "fail"
+
+
+def test_hedge_book_can_go_short_while_long_is_open():
+    """Hedging is not a violation: the short reduces net while gross stays capped."""
+    roomy = cfg(max_position_pct=10_000.0, max_leverage=1_000.0, max_gross_leverage=100.0,
+                max_net_leverage=100.0)
+    s = snap(positions=book(long=0.02), hedge_mode=True)
+    p = proposal_for(s, decision="short", entry=s.closed_bars[-1].c,
+                     stop=s.closed_bars[-1].c + 2 * build_facts(s).atr14,
+                     target=s.closed_bars[-1].c - 5 * build_facts(s).atr14)
+    d, g = run(p=p, s=s, c=roomy)
+    assert g["hedge_mode"] == "pass"
+    assert g["net_leverage"] == "pass"
+
+
+def test_duplicate_legs_are_summed_not_shadowed():
+    """Two 'long' entries must add up: a caller merging venue positions cannot hide size."""
+    roomy = cfg(max_position_pct=10_000.0, max_leverage=1_000.0, max_gross_leverage=1.0)
+    s = snap(positions=(Position("long", 0.10), Position("long", 0.10)), hedge_mode=True)
+    d, g = run(s=s, c=roomy)
+    assert s.long_size == pytest.approx(0.20)
+    assert g["gross_leverage"] == "fail"
+
+
+def test_hedge_helpers_do_not_lie_about_a_flat_book():
+    s = snap()
+    assert s.is_flat and s.gross_size == 0.0 and s.net_size == 0.0
+    assert s.leg("long") is None

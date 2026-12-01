@@ -23,6 +23,9 @@ class Config:
     max_risk_pct: float = 1.0
     max_position_pct: float = 20.0
     max_leverage: float = 3.0
+    max_gross_leverage: float = 4.0     # hedge mode: long + short notional both count
+    max_net_leverage: float = 3.0       # signed exposure after netting the two legs
+    allow_hedge: bool = True            # may hold a long and a short on the same symbol
     min_reward_risk: float = 1.5
     min_stop_atr: float = 0.5
     max_entry_gap_pct: float = 3.0
@@ -90,6 +93,9 @@ class Config:
             "max_risk_pct": self.max_risk_pct,
             "max_position_pct": self.max_position_pct,
             "max_leverage": self.max_leverage,
+            "max_gross_leverage": self.max_gross_leverage,
+            "max_net_leverage": self.max_net_leverage,
+            "allow_hedge": self.allow_hedge,
             "min_reward_risk": self.min_reward_risk,
             "min_stop_atr": self.min_stop_atr,
             "max_entry_gap_pct": self.max_entry_gap_pct,

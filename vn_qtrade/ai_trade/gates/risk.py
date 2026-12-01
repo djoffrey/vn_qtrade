@@ -1,8 +1,11 @@
 """Hard risk rules. They run after the proposal and win over it.
 
-Ported from gemini_tradingagents/rules.py (MIT) with two crypto additions:
+Ported from gemini_tradingagents/rules.py (MIT) with three crypto additions:
   * a leverage cap, because a perp venue will happily let you run 20x;
-  * a minimum size / minimum notional check, because venues reject dust orders.
+  * a minimum size / minimum notional check, because venues reject dust orders;
+  * hedge-mode exposure: a long 1.0 + short 0.8 is a net +0.2 but a gross 1.8, and the
+    venue charges margin, fees and funding on 1.8. A cap that only looks at the order
+    being placed is therefore wrong by construction.
 
 The verdict ordering is NO-GO < GO_SMALLER < GO and the combination rule is min():
 a model can be stricter, never looser.
@@ -12,6 +15,18 @@ from __future__ import annotations
 from pathlib import Path
 
 ORDER = {"NO-GO": 0, "GO_SMALLER": 1, "GO": 2}
+
+
+def _legs(snap):
+    """(long_size, short_size) of the book, aggregated over duplicate entries.
+
+    A snapshot may carry one entry per position; a caller that merges several venue
+    positions for the same side should not be able to hide exposure behind a duplicate.
+    """
+    positions = tuple(getattr(snap, "positions", ()) or ()) if snap is not None else ()
+    long_size = sum(float(p.size) for p in positions if p.side == "long")
+    short_size = sum(float(p.size) for p in positions if p.side == "short")
+    return long_size, short_size
 
 
 def check(proposal, calc, cfg, facts, snap=None):
@@ -78,6 +93,77 @@ def check(proposal, calc, cfg, facts, snap=None):
         factor = min(factor, f)
         res("leverage_cap", "cut", "leverage {:.2f}x > cap {:.1f}x: size x{:.2f}".format(
             lev, cfg.max_leverage, f))
+
+    # ---- hedge mode: exposure is measured on BOTH legs ----
+    # The order above is only half the story. In hedge mode the book may already carry a
+    # long and a short on this symbol, and both consume margin and pay funding. So the caps
+    # are applied to the resulting book, not to the new order in isolation.
+    side = proposal.decision
+    opposite = "short" if long else "long"
+    sign = 1.0 if long else -1.0
+    long_size, short_size = _legs(snap)
+    same_size = long_size if long else short_size
+    other_size = short_size if long else long_size
+    hedge_ok = bool(getattr(snap, "hedge_mode", True)) if snap is not None else True
+
+    if other_size > 0 and not hedge_ok:
+        res("hedge_mode", "fail",
+            "account is one-way but holds {:.6f} {}: a {} here would net that leg out, "
+            "not hedge it".format(other_size, opposite, side))
+    elif other_size > 0 and hedge_ok and not cfg.allow_hedge:
+        res("hedge_mode", "fail",
+            "hedging is disabled (allow_hedge=False) but a {:.6f} {} leg is open".format(
+            other_size, opposite))
+    elif same_size > 0 and other_size > 0:
+        res("hedge_mode", "pass",
+            "hedge mode: adding to the {} leg while {:.6f} {} is open (net {:+.6f}, gross {:.6f})".format(
+            side, other_size, opposite, long_size - short_size, long_size + short_size))
+    elif same_size > 0:
+        res("hedge_mode", "pass", "adding to an open {} leg of {:.6f}".format(side, same_size))
+    else:
+        res("hedge_mode", "pass", "flat on this symbol: a {} leg opens a new position".format(side))
+
+    qty_new = (calc.get("quantity") or 0.0) * factor
+    new_notional = qty_new * e
+    existing_gross = (long_size + short_size) * e
+    gross_lev = (existing_gross + new_notional) / cfg.capital if cfg.capital > 0 else float("inf")
+    net_before = long_size - short_size
+    net_units = net_before + sign * qty_new
+    net_lev = abs(net_units) * e / cfg.capital if cfg.capital > 0 else float("inf")
+
+    if gross_lev > cfg.max_gross_leverage:
+        budget = cfg.max_gross_leverage * cfg.capital - existing_gross
+        if budget <= 0 or new_notional <= 0:
+            res("gross_leverage", "fail",
+                "book is already {:.2f}x gross, cap {:.1f}x: no room for a new leg".format(
+                existing_gross / cfg.capital, cfg.max_gross_leverage))
+        else:
+            f = budget / new_notional
+            factor = min(factor, f)
+            res("gross_leverage", "cut",
+                "gross {:.2f}x > cap {:.1f}x (long {:.6f} + short {:.6f} + new {:.6f}): "
+                "size x{:.2f}".format(gross_lev, cfg.max_gross_leverage, long_size, short_size,
+                                       qty_new, f))
+    else:
+        res("gross_leverage", "pass", "gross {:.2f}x within cap {:.1f}x".format(
+            gross_lev, cfg.max_gross_leverage))
+
+    if net_lev > cfg.max_net_leverage:
+        cap_units = cfg.max_net_leverage * cfg.capital / e if e > 0 else 0.0
+        allowed = (cap_units - net_before) if long else (cap_units + net_before)
+        if allowed <= 0 or qty_new <= 0:
+            res("net_leverage", "fail",
+                "net exposure is already {:+.2f}x, cap {:.1f}x: the book cannot take this side".format(
+                abs(net_before) * e / cfg.capital, cfg.max_net_leverage))
+        else:
+            f = allowed / qty_new
+            factor = min(factor, f)
+            res("net_leverage", "cut",
+                "net {:.2f}x > cap {:.1f}x (net was {:+.6f}): size x{:.2f}".format(
+                net_lev, cfg.max_net_leverage, net_before, f))
+    else:
+        res("net_leverage", "pass", "net {:+.2f}x within cap {:.1f}x".format(
+            abs(net_units) * e / cfg.capital, cfg.max_net_leverage))
 
     if snap is not None:
         qty = (calc.get("quantity") or 0.0) * factor

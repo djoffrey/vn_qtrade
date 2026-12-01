@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from ..contracts import Bar, Event, MarketSnapshot
+from ..contracts import Bar, Event, MarketSnapshot, Position
 
 
 def _interval_seconds(frequency: str) -> int:
@@ -60,12 +60,16 @@ def snapshot_from_engine(engine, vt_symbol: str, interval: str = "1h",
                          equity: Optional[float] = None,
                          funding_rate: Optional[float] = None,
                          funding_interval_h: float = 8.0,
-                         events: tuple = (), now_ms: int = 0) -> MarketSnapshot:
+                         events: tuple = (), now_ms: int = 0,
+                         hedge_mode: bool = True) -> MarketSnapshot:
     """Build a MarketSnapshot from a CryptoEngineBase and its ccxt kline helper.
 
     Contract precision is read from the engine so the min-size and min-notional rules have
     something real to check against. A missing contract is not fatal: the rules then skip
     the venue-precision checks instead of inventing a default that could pass.
+
+    `hedge_mode` describes the ACCOUNT (OKX/Binance dual-side position mode), not the
+    venue's capability, so the caller passes it: the engine cannot read it off a contract.
     """
     import time as _time
 
@@ -87,14 +91,22 @@ def snapshot_from_engine(engine, vt_symbol: str, interval: str = "1h",
     except Exception:
         tick = None
 
-    position_side = position_size = position_entry = None
+    # Hedge mode: collect EVERY leg, not the first one. A one-way account still reports
+    # one position here; a dual-side account reports the long and the short separately,
+    # and collapsing them to "the first match" would silently understate gross exposure.
+    positions = []
     try:
         for p in engine.get_all_positions():
-            if getattr(p, "vt_symbol", None) == vt_symbol and getattr(p, "volume", 0):
-                position_side = getattr(p.direction, "value", str(p.direction)).lower()
-                position_size = float(p.volume)
-                position_entry = float(getattr(p, "price", 0) or 0) or None
-                break
+            if getattr(p, "vt_symbol", None) != vt_symbol or not getattr(p, "volume", 0):
+                continue
+            side = str(getattr(getattr(p, "direction", None), "value", p.direction)).lower()
+            if side not in ("long", "short"):
+                continue
+            positions.append(Position(
+                side=side,
+                size=float(p.volume),
+                entry=float(getattr(p, "price", 0) or 0) or None,
+            ))
     except Exception:
         pass
 
@@ -111,9 +123,8 @@ def snapshot_from_engine(engine, vt_symbol: str, interval: str = "1h",
         bars=bars,
         events=tuple(events),
         equity=float(equity) if equity else 10_000.0,
-        position_side=position_side,
-        position_size=position_size or 0.0,
-        position_entry=position_entry,
+        positions=tuple(positions),
+        hedge_mode=bool(hedge_mode),
         funding_rate=funding_rate,
         funding_interval_h=funding_interval_h,
         min_size=float(getattr(contract, "min_volume", 0) or 0) if contract else 0.0,

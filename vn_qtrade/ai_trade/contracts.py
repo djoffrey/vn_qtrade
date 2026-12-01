@@ -49,6 +49,24 @@ class Event:
 
 
 @dataclass(frozen=True)
+class Position:
+    """One leg of a position. Crypto perpetuals in hedge mode hold long and short at once.
+
+    Binance and OKX both support "hedge mode" (dual-side position), where a single symbol
+    can carry an open long AND an open short simultaneously. A desk that assumes one
+    position per symbol cannot express that, and worse, its exposure arithmetic is wrong:
+    a long 1 BTC + short 0.8 BTC is a net 0.2 BTC long, not "no position".
+    """
+    side: str                # "long" | "short"
+    size: float
+    entry: Optional[float] = None
+
+    @property
+    def sign(self) -> int:
+        return 1 if self.side == "long" else -1
+
+
+@dataclass(frozen=True)
 class MarketSnapshot:
     """Everything the module needs, handed in by the caller. No IO inside the core."""
     symbol: str
@@ -58,10 +76,9 @@ class MarketSnapshot:
 
     # account context, optional: a pure research run has none
     equity: float = 10_000.0
-    position_side: Optional[str] = None      # "long" | "short" | None
-    position_size: float = 0.0
-    position_entry: Optional[float] = None
+    positions: tuple[Position, ...] = ()     # hedge mode: long and short may both be present
     daily_pnl_pct: float = 0.0
+    hedge_mode: bool = True                  # venue allows simultaneous long and short
 
     # venue context
     funding_rate: Optional[float] = None
@@ -78,6 +95,38 @@ class MarketSnapshot:
     def __post_init__(self):
         if not self.now_ms:
             object.__setattr__(self, "now_ms", int(datetime.now(timezone.utc).timestamp() * 1000))
+
+    # ---- hedge-mode exposure helpers ----
+    def leg(self, side: str) -> Optional[Position]:
+        """The position on one side, or None. Duplicate entries are summed."""
+        total = sum(float(p.size) for p in self.positions if p.side == side)
+        if not total:
+            return None
+        entries = [p.entry for p in self.positions if p.side == side and p.entry]
+        entry = sum(entries) / len(entries) if entries else None
+        return Position(side, total, entry)
+
+    @property
+    def long_size(self) -> float:
+        return sum(float(p.size) for p in self.positions if p.side == "long")
+
+    @property
+    def short_size(self) -> float:
+        return sum(float(p.size) for p in self.positions if p.side == "short")
+
+    @property
+    def gross_size(self) -> float:
+        """Both legs counted: this is what the venue charges margin and fees on."""
+        return self.long_size + self.short_size
+
+    @property
+    def net_size(self) -> float:
+        """Signed: +1.0 long, -0.8 short -> +0.2 net long."""
+        return self.long_size - self.short_size
+
+    @property
+    def is_flat(self) -> bool:
+        return not self.positions
 
     @property
     def closed_bars(self) -> tuple[Bar, ...]:
@@ -115,9 +164,11 @@ class FactSheet:
     chg_5: Optional[float]
     chg_20: Optional[float]
     equity: float
-    position_side: Optional[str]
-    position_size: float
-    position_entry: Optional[float]
+    long_size: float
+    short_size: float
+    net_size: float
+    gross_size: float
+    hedge_mode: bool
     daily_pnl_pct: float
     funding_rate: Optional[float]
     funding_interval_h: float
@@ -140,9 +191,10 @@ class FactSheet:
             "Volatility annualised {} | max drawdown {}".format(pct(self.vol_ann), pct(self.max_drawdown)),
             "Change 5 bars {} | 20 bars {}".format(pct(self.chg_5), pct(self.chg_20)),
             "Range 52: {} - {} | avg quote volume {:.0f}".format(f(self.low_52), f(self.high_52), self.avg_quote_volume),
-            "Equity {:.2f} | position {} {} | daily PnL {}".format(
-                self.equity, self.position_side or "flat",
-                "{:.6f}".format(self.position_size) if self.position_size else "", pct(self.daily_pnl_pct)),
+            "Equity {:.2f} | daily PnL {}".format(self.equity, pct(self.daily_pnl_pct)),
+            "Positions: long {:.6f} / short {:.6f} -> net {:+.6f}, gross {:.6f}{}".format(
+                self.long_size, self.short_size, self.net_size, self.gross_size,
+                "  (hedge mode: both legs can be open at once)" if self.hedge_mode else ""),
             "Funding {} every {}h".format(
                 "n/a" if self.funding_rate is None else "{:+.4%}".format(self.funding_rate),
                 self.funding_interval_h),

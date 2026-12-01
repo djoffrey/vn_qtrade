@@ -43,6 +43,8 @@ def proposer_prompt(facts_text, limits, events_text=""):
         "FROZEN LIMITS (you cannot change these and must not propose changing them):",
         "  max risk per trade {max_risk_pct}% of equity".format(**limits),
         "  max position {max_position_pct}% of equity, max leverage {max_leverage}x".format(**limits),
+        "  max gross leverage {max_gross_leverage}x (both legs count), net {max_net_leverage}x".format(**limits),
+        "  hedge mode: {}".format("allowed, both legs count toward gross" if limits.get("allow_hedge") else "disabled"),
         "  minimum reward:risk {min_reward_risk}".format(**limits),
         "  stop at least {min_stop_atr} ATR away".format(**limits),
         "",

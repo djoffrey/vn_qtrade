@@ -54,6 +54,12 @@ jobs:
       # threads left behind by vnpy's engine, so a plain `pytest` step hangs until the
       # job timeout even though every test passed. Run pytest in-process and exit
       # hard, which skips the thread join and keeps pytest's exit code.
+      # A real DeepSeek key sat in LLM_CONFIGURATION.md for hours on a public repo,
+      # pasted as an example value. Documentation is where a key looks harmless, so
+      # this scans every tracked file, not just .env.
+      - name: Scan for leaked credentials
+        run: python scripts/check_secrets.py
+
       - name: Run tests
         run: |
           .venv/bin/python -c \

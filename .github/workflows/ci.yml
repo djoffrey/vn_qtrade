@@ -39,7 +39,7 @@ jobs:
           uv pip install \
             pandas numpy ccxt ta-lib pytz tzlocal python-dotenv \
             vnpy_evo vnpy_rest vnpy_websocket vnpy_okx \
-            pytest pytest-asyncio pytest-timeout
+            pytest pytest-asyncio
           # vnpy_evo declares vnpy + PySide6-Fluent-Widgets; install vnpy itself without
           # its GUI extras so `from vnpy.trader.engine import MainEngine` still resolves.
           uv pip install --no-deps vnpy
@@ -50,5 +50,11 @@ jobs:
           .venv/bin/python -V
           .venv/bin/python -c "import vnpy, vnpy_evo, ccxt, talib; print('vnpy', vnpy.__version__)"
 
+      # pytest finishes in ~3s, but the interpreter then waits forever on non-daemon
+      # threads left behind by vnpy's engine, so a plain `pytest` step hangs until the
+      # job timeout even though every test passed. Run pytest in-process and exit
+      # hard, which skips the thread join and keeps pytest's exit code.
       - name: Run tests
-        run: .venv/bin/python -m pytest tests/ -q
+        run: |
+          .venv/bin/python -c \
+            "import os, sys, pytest; code = pytest.main(['tests/', '-q']); sys.stdout.flush(); os._exit(code)"

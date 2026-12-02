@@ -18,10 +18,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # setup-python provides the interpreter; setup-uv provides uv. Letting setup-uv pick
+      # the interpreter instead makes it create .venv itself, and the `uv venv` below then
+      # fails with "a virtual environment already exists".
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
-          python-version: "3.10"
           enable-cache: true
 
       # vnpy pulls PySide6, pyqtgraph and qdarkstyle: a GUI stack the tests never touch,

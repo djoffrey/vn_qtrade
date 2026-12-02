@@ -176,3 +176,6 @@ __pycache__/
 
 # generated scan output
 reports/
+
+# cached market data (regenerate with scripts/fetch_bars.py)
+data/

@@ -16,7 +16,7 @@ The TradingThinkingAgent uses environment variables from `.env` files to configu
 
 | Variable | Description | Example Value |
 |----------|-------------|---------------|
-| `LLM_API_KEY` | Your LLM API key | `sk-0517af05e61841e4a76340b41f77e647` |
+| `LLM_API_KEY` | Your LLM API key | `sk-your_deepseek_key` |
 | `LLM_API_BASE` | API base URL | `https://api.deepseek.com/v1` |
 | `LLM_MODEL_ID` | Model identifier | `deepseek-chat` |
 
@@ -42,7 +42,7 @@ Both files contain the same LLM configuration.
 
 ```bash
 # LLM API Key
-LLM_API_KEY="sk-0517af05e61841e4a76340b41f77e647"
+LLM_API_KEY="sk-your_deepseek_key"
 
 # LLM API Base URL
 LLM_API_BASE="https://api.deepseek.com/v1"

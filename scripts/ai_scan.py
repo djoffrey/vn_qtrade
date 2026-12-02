@@ -176,14 +176,22 @@ def run(args):
                 "quantity": d.quantity, "notional": d.notional,
                 "reward_risk": d.reward_risk,
                 "model_status": status,
+                # The model's own answer, recorded verbatim. Without these three fields a
+                # "no trade" decision can only be inferred from the gate signature, which
+                # silently breaks the moment the gate order changes.
+                "model_decision": d.proposal.decision if d.proposal else None,
+                "model_p_win": d.proposal.p_win if d.proposal else None,
+                "model_confidence": d.proposal.confidence if d.proposal else None,
+                "model_horizon_bars": d.proposal.horizon_bars if d.proposal else None,
                 "proposer": desk.last_meta.get("proposer", {}),
                 "critic": desk.last_meta.get("critic", {}),
                 "gates": [{"gate": g.gate, "status": g.status, "detail": g.detail} for g in d.gates],
                 "proposal": (d.proposal.thesis if d.proposal else ""),
                 "latency_ms": d.latency_ms,
             })
-            print("  {:<12s} {:<4s} {:<11s} {:>5s}  {:>6s}  {:.1f}s".format(
-                sym, interval, d.verdict, d.direction, "{:.2f}".format(d.size_factor),
+            said = d.proposal.decision if d.proposal else "?"
+            print("  {:<12s} {:<4s} said={:<9s} {:<11s} {:>5s}  {:>6s}  {:.1f}s".format(
+                sym, interval, said, d.verdict, d.direction, "{:.2f}".format(d.size_factor),
                 time.time() - t0))
             if failed:
                 print("       blocked by: {}".format(", ".join(failed)))
@@ -193,6 +201,11 @@ def run(args):
         "symbol", "tf", "verdict", "dir", "factor", "not passed"))
     for r in rows:
         print("{:<12s} {:<4s} {:<11s} {:<6s} {:>6s}  {}".format(*r))
+
+    said = {}
+    for x in decisions:
+        said[x.get("model_decision")] = said.get(x.get("model_decision"), 0) + 1
+    print("\nmodel said: {}".format(", ".join("{} {}".format(k, v) for k, v in said.items())))
 
     if args.json_out:
         Path(args.json_out).parent.mkdir(parents=True, exist_ok=True)

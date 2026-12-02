@@ -39,7 +39,7 @@ jobs:
           uv pip install \
             pandas numpy ccxt ta-lib pytz tzlocal python-dotenv \
             vnpy_evo vnpy_rest vnpy_websocket vnpy_okx \
-            pytest pytest-asyncio
+            pytest pytest-asyncio pytest-timeout
           # vnpy_evo declares vnpy + PySide6-Fluent-Widgets; install vnpy itself without
           # its GUI extras so `from vnpy.trader.engine import MainEngine` still resolves.
           uv pip install --no-deps vnpy
